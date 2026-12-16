@@ -217,6 +217,14 @@ input[type="range"]::-moz-range-thumb {
 .pbar { height: 8px; border-radius: 99px; background: var(--card2); overflow: hidden; }
 
 .pbar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .2s ease; }
+.pbar.indet i {
+  width: 100%;
+  background: repeating-linear-gradient(115deg, var(--accent) 0 12px, var(--accent2) 12px 24px);
+  background-size: 24px 100%;
+  animation: stripes 1s linear infinite;
+}
+@keyframes stripes { to { background-position: 24px 0; } }
+.retry { display: block; margin: 10px auto 0; }
 
 .ptext { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); text-align: center; }
 
