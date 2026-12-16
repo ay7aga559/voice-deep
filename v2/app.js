@@ -21,9 +21,11 @@
     treble: $('treble'), treblev: $('treblev'),
     reverb: $('reverb'), reverbv: $('reverbv'), echo: $('echo'), echov: $('echov'),
     width: $('width'), widthv: $('widthv'), drive: $('drive'), drivev: $('drivev'),
-    annbtn: $('annbtn'),
+    annbtn: $('annbtn'), reset: $('reset'),
     exportBtn: $('export'), prog: $('prog'), pbar: $('pbar'), ptext: $('ptext'), err: $('err'), dl: $('dl')
   };
+
+  var DEFAULTS = { pitch: 0, speed: 1, bass: 0, presence: 0, treble: 0, reverb: 0, echo: 0, width: 1, drive: 0 };
 
   var S = {
     ctx: null, buffer: null, nodes: null, playing: false, startedAt: 0, raf: 0,
@@ -72,6 +74,19 @@
       var x = (i / (n - 1)) * 2 - 1;
       // soft saturation: pre-gain into tanh, capped at 0.9 so it never clips
       curve[i] = 0.8 * Math.tanh(g * x);
+    }
+    return curve;
+  }
+
+  function safetyCurve() {
+    var n = 4096;
+    var curve = new Float32Array(n);
+    var knee = 0.7, top = 0.99;
+    for (var i = 0; i < n; i++) {
+      var x = (i / (n - 1)) * 2 - 1;
+      var a = Math.abs(x);
+      var y = a <= knee ? a : knee + (top - knee) * Math.tanh((a - knee) / (top - knee));
+      curve[i] = x < 0 ? -y : y;
     }
     return curve;
   }
@@ -162,6 +177,10 @@
     limiter.attack.value = 0.003;
     limiter.release.value = 0.1;
 
+    // last-resort safety clip so a stack of effects can never run past full scale
+    var safety = ctx.createWaveShaper();
+    safety.curve = safetyCurve();
+
     src.connect(pitch);
     pitch.connect(hp);
     hp.connect(bass);
@@ -203,7 +222,8 @@
 
     merger.connect(master);
     master.connect(limiter);
-    limiter.connect(ctx.destination);
+    limiter.connect(safety);
+    safety.connect(ctx.destination);
 
     conv.buffer = makeIR(ctx, 2.6, 2.4);
 
@@ -515,6 +535,15 @@
     S.announcer = !S.announcer;
     el.annbtn.setAttribute('aria-checked', S.announcer ? 'true' : 'false');
     updateLive();
+  });
+
+  el.reset.addEventListener('click', function () {
+    Object.keys(DEFAULTS).forEach(function (k) { el[k].value = DEFAULTS[k]; });
+    S.announcer = false;
+    el.annbtn.setAttribute('aria-checked', 'false');
+    label();
+    updateLive();
+    if (S.buffer) el.time.textContent = fmt(S.buffer.duration / DEFAULTS.speed);
   });
 
   el.play.addEventListener('click', function () {
