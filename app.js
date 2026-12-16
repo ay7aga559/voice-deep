@@ -7,7 +7,10 @@
     'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/'
   ];
   var CACHE_NAME = 'voice-deep-core-0.12.6';
-  var ENGINE_START_TIMEOUT = 90000;
+  var ENGINE_START_TIMEOUT = 45000;
+  var AAC_CODEC = 'mp4a.40.2';
+  var CORE_EXPECTED = 32129114;
+  var AAC_BITRATE = 128000;
   var MAX_BYTES = 80 * 1024 * 1024;
 
   function $(id) { return document.getElementById(id); }
@@ -22,14 +25,14 @@
     reverb: $('reverb'), reverbv: $('reverbv'), echo: $('echo'), echov: $('echov'),
     width: $('width'), widthv: $('widthv'), drive: $('drive'), drivev: $('drivev'),
     annbtn: $('annbtn'), reset: $('reset'),
-    exportBtn: $('export'), prog: $('prog'), pbar: $('pbar'), ptext: $('ptext'), err: $('err'), dl: $('dl')
+    exportBtn: $('export'), retry: $('retry'), prog: $('prog'), pbar: $('pbar'), ptext: $('ptext'), err: $('err'), dl: $('dl')
   };
 
   var DEFAULTS = { pitch: 0, speed: 1, bass: 0, presence: 0, treble: 0, reverb: 0, echo: 0, width: 1, drive: 0 };
 
   var S = {
     ctx: null, buffer: null, chain: null, src: null, playing: false, startedAt: 0, raf: 0,
-    announcer: false, ff: null, engine: null, coreBase: CORE_BASES[0], outUrl: null, busy: false,
+    announcer: false, ff: null, engine: null, coreBase: CORE_BASES[0], outUrl: null, busy: false, ffLoad: null, path: null,
     makeup: 1
   };
 
@@ -47,9 +50,20 @@
 
   function setProgress(ratio, text) {
     el.prog.hidden = false;
+    el.pbar.classList.remove('indet');
     el.pbar.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
     if (text) el.ptext.textContent = text;
   }
+
+  /* no invented percentage: a moving stripe says "working", the words say what */
+  function setIndeterminate(text) {
+    el.prog.hidden = false;
+    el.pbar.classList.add('indet');
+    el.pbar.style.width = '100%';
+    if (text) el.ptext.textContent = text;
+  }
+
+  function setStageText(text) { el.ptext.textContent = text; }
 
   function readParams() {
     return {
@@ -371,44 +385,143 @@
     });
   }
 
-  /* ---------- export: same graph, offline render ---------- */
+  /* ---------- export: same graph, offline render, AAC via WebCodecs ---------- */
 
-  function encodeWav(buffer) {
+  function encodeWavAsync(buffer, onProgress) {
     var ch = buffer.numberOfChannels;
     var len = buffer.length;
-    var frames = len * ch;
-    var out = new DataView(new ArrayBuffer(44 + frames * 2));
     var sr = buffer.sampleRate;
-    function str(off, s) { for (var i = 0; i < s.length; i++) out.setUint8(off + i, s.charCodeAt(i)); }
-    str(0, 'RIFF'); out.setUint32(4, 36 + frames * 2, true); str(8, 'WAVE');
-    str(12, 'fmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true);
-    out.setUint16(22, ch, true); out.setUint32(24, sr, true);
-    out.setUint32(28, sr * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true);
-    str(36, 'data'); out.setUint32(40, frames * 2, true);
+    var frames = len * ch;
+    var view = new DataView(new ArrayBuffer(44 + frames * 2));
+    function str(off, s) { for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); }
+    str(0, 'RIFF'); view.setUint32(4, 36 + frames * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, ch, true); view.setUint32(24, sr, true);
+    view.setUint32(28, sr * ch * 2, true); view.setUint16(32, ch * 2, true); view.setUint16(34, 16, true);
+    str(36, 'data'); view.setUint32(40, frames * 2, true);
     var chans = [];
     for (var c = 0; c < ch; c++) chans.push(buffer.getChannelData(c));
+    var CHUNK = 32768;
+    var i = 0;
     var off = 44;
-    for (var i = 0; i < len; i++) {
-      for (var c2 = 0; c2 < ch; c2++) {
-        var s = Math.max(-1, Math.min(1, chans[c2][i]));
-        out.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-        off += 2;
+    return new Promise(function (resolve) {
+      function step() {
+        var end = Math.min(len, i + CHUNK);
+        for (; i < end; i++) {
+          for (var c2 = 0; c2 < ch; c2++) {
+            var s = chans[c2][i];
+            if (s > 1) s = 1; else if (s < -1) s = -1;
+            view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+            off += 2;
+          }
+        }
+        if (onProgress) onProgress(i / len);
+        if (i < len) setTimeout(step, 0);
+        else resolve(new Uint8Array(view.buffer));
       }
-    }
-    return new Uint8Array(out.buffer);
+      step();
+    });
   }
 
-  function fetchWithProgress(url, onProgress) {
-    return fetch(url).then(function (res) {
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+  /* WebCodecs path: no network at all, AAC encoded by the browser */
+  function aacSupported() {
+    if (typeof AudioEncoder === 'undefined' || !AudioEncoder.isConfigSupported) return Promise.resolve(false);
+    var cfg = { codec: AAC_CODEC, sampleRate: 44100, numberOfChannels: 2, bitrate: AAC_BITRATE };
+    return AudioEncoder.isConfigSupported(cfg).then(function (r) {
+      return !!(r && r.supported);
+    }).catch(function () { return false; });
+  }
+
+  function encodeWithWebCodecs(buffer, onStage) {
+    return import('./mp4muxer.js?v=5').then(function (mod) {
+      var target = new mod.ArrayBufferTarget();
+      var muxer = new mod.Muxer({
+        target: target,
+        audio: { codec: 'aac', sampleRate: buffer.sampleRate, numberOfChannels: buffer.numberOfChannels },
+        fastStart: 'in-memory'
+      });
+      var boom = null;
+      var enc = new AudioEncoder({
+        output: function (chunk, meta) { muxer.addAudioChunk(chunk, meta); },
+        error: function (e) { boom = e; }
+      });
+      enc.configure({
+        codec: AAC_CODEC,
+        sampleRate: buffer.sampleRate,
+        numberOfChannels: buffer.numberOfChannels,
+        bitrate: AAC_BITRATE
+      });
+      var ch = buffer.numberOfChannels;
+      var len = buffer.length;
+      var sr = buffer.sampleRate;
+      var chans = [];
+      for (var c = 0; c < ch; c++) chans.push(buffer.getChannelData(c));
+      var BLOCK = 4096;
+      var i = 0;
+      function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+      function step() {
+        if (boom) throw boom;
+        var n = Math.min(BLOCK, len - i);
+        if (n > 0) {
+          var data = new Float32Array(n * ch);
+          for (var c2 = 0; c2 < ch; c2++) data.set(chans[c2].subarray(i, i + n), c2 * n);
+          var ad = new AudioData({
+            format: 'f32-planar',
+            sampleRate: sr,
+            numberOfFrames: n,
+            numberOfChannels: ch,
+            timestamp: Math.round(i / sr * 1e6),
+            data: data
+          });
+          enc.encode(ad);
+          ad.close();
+          i += n;
+        }
+        if (onStage) onStage(i / len);
+        if (i >= len) return Promise.resolve();
+        if (enc.encodeQueueSize > 24) return wait(8).then(step);
+        return wait(0).then(step);
+      }
+      return step().then(function () {
+        return enc.flush();
+      }).then(function () {
+        if (boom) throw boom;
+        enc.close();
+        muxer.finalize();
+        return new Blob([target.buffer], { type: 'audio/mp4' });
+      });
+    });
+  }
+
+  /* fetch with real byte progress, a stall watchdog and a hard cap so it can never hang */
+  function fetchWithProgress(url, onBytes, opt) {
+    opt = opt || {};
+    var stallMs = opt.stallMs || 20000;
+    var totalMs = opt.totalMs || 240000;
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var stallTimer = 0;
+    var totalTimer = 0;
+    function clear() { clearTimeout(stallTimer); clearTimeout(totalTimer); }
+    function arm() { clearTimeout(stallTimer); stallTimer = setTimeout(function () { if (ctrl) ctrl.abort(); }, stallMs); }
+    totalTimer = setTimeout(function () { if (ctrl) ctrl.abort(); }, totalMs);
+    arm();
+    return fetch(url, ctrl ? { signal: ctrl.signal } : undefined).then(function (res) {
+      if (!res.ok) throw new Error('http-' + res.status);
       var total = Number(res.headers.get('content-length')) || 0;
-      if (!res.body || !total) return res.arrayBuffer();
+      if (!res.body || !total) {
+        return res.arrayBuffer().then(function (b) {
+          clear();
+          if (onBytes) onBytes(b.byteLength, b.byteLength);
+          return b;
+        });
+      }
       var reader = res.body.getReader();
       var chunks = [];
       var got = 0;
       function pump() {
         return reader.read().then(function (r) {
           if (r.done) {
+            clear();
             var all = new Uint8Array(got);
             var pos = 0;
             chunks.forEach(function (c) { all.set(c, pos); pos += c.length; });
@@ -416,55 +529,89 @@
           }
           chunks.push(r.value);
           got += r.value.length;
-          if (onProgress) onProgress(got / total);
+          arm();
+          if (onBytes) onBytes(got, total);
           return pump();
         });
       }
       return pump();
+    }).catch(function (e) {
+      clear();
+      if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) throw new Error('stalled');
+      throw e;
     });
   }
 
-  function getCoreBlob(onp) {
-    return (function () {
+  function getCoreBlob(onBytes) {
+    function fromCache() {
       try {
         return caches.open(CACHE_NAME).then(function (c) { return c.match('core.wasm'); })
           .catch(function () { return null; });
       } catch (e) { return Promise.resolve(null); }
-    })().then(function (hit) {
-      if (hit) { onp(1); return hit.blob(); }
+    }
+    return fromCache().then(function (hit) {
+      if (hit) {
+        return hit.blob().then(function (b) {
+          if (onBytes) onBytes(b.size, b.size, true);
+          return b;
+        });
+      }
       var i = 0;
       function tryBase() {
-        if (i >= CORE_BASES.length) throw new Error('تعذر تنزيل المحرك');
+        if (i >= CORE_BASES.length) throw new Error('core-unreachable');
         var base = CORE_BASES[i++];
-        return fetchWithProgress(base + 'ffmpeg-core.wasm', onp).then(function (buf) {
-          S.coreBase = base;
-          var blob = new Blob([buf]);
-          try {
-            caches.open(CACHE_NAME).then(function (c) { c.put('core.wasm', new Response(blob)); }).catch(function () {});
-          } catch (e) {}
-          return blob;
-        }).catch(function () { return tryBase(); });
+        return fetchWithProgress(base + 'ffmpeg-core.wasm', onBytes, { stallMs: 20000, totalMs: 240000 })
+          .then(function (buf) {
+            S.coreBase = base;
+            var blob = new Blob([buf]);
+            try {
+              caches.open(CACHE_NAME).then(function (c) { c.put('core.wasm', new Response(blob)); }).catch(function () {});
+            } catch (e) {}
+            return blob;
+          })
+          .catch(function (e) {
+            if (e && e.message === 'stalled') throw e;
+            return tryBase();
+          });
       }
       return tryBase();
     });
   }
 
-  function ensureEngine() {
+  function loadFfmpegScript() {
+    if (typeof FFmpegWASM !== 'undefined' && FFmpegWASM.FFmpeg) return Promise.resolve();
+    if (S.ffLoad) return S.ffLoad;
+    S.ffLoad = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = 'ffmpeg.js?v=5';
+      s.async = true;
+      var to = setTimeout(function () { reject(new Error('core-unreachable')); }, 20000);
+      s.onload = function () { clearTimeout(to); resolve(); };
+      s.onerror = function () { clearTimeout(to); reject(new Error('core-unreachable')); };
+      document.head.appendChild(s);
+    });
+    S.ffLoad.catch(function () { S.ffLoad = null; });
+    return S.ffLoad;
+  }
+
+  function ensureEngine(onStage) {
     if (S.engine) return S.engine;
-    if (typeof FFmpegWASM === 'undefined' || !FFmpegWASM.FFmpeg) {
-      return Promise.reject(new Error('محرك التصدير مش محمّل'));
-    }
-    S.engine = getCoreBlob(function (r) {
-      setProgress(0.05 + r * 0.45, r < 1
-        ? 'بنزّل محرك التصدير… ' + Math.round(r * 100) + '%'
-        : 'بنشغّل المحرك…');
+    S.engine = loadFfmpegScript().then(function () {
+      if (typeof FFmpegWASM === 'undefined' || !FFmpegWASM.FFmpeg) throw new Error('engine-missing');
+      return getCoreBlob(function (got, total, cached) {
+        if (cached) { onStage('المحرك متخزن على تليفونك ✓', 1); return; }
+        var denom = Math.max(total || 0, CORE_EXPECTED);
+        var ratio = Math.min(0.99, got / denom);
+        onStage('بنزّل محرك التصدير ' + (got / 1048576).toFixed(1) + ' ميجا من ' + (denom / 1048576).toFixed(1) + ' (' + Math.round(ratio * 100) + '%)', ratio);
+      });
     }).then(function (blob) {
+      onStage('بنشغّل المحرك…', 1);
       var wasmUrl = URL.createObjectURL(blob);
       var ff = new FFmpegWASM.FFmpeg();
       return Promise.race([
         ff.load({ coreURL: S.coreBase + 'ffmpeg-core.js', wasmURL: wasmUrl }),
-        new Promise(function (_, reject) {
-          setTimeout(function () { reject(new Error('engine-timeout')); }, ENGINE_START_TIMEOUT);
+        new Promise(function (_, rej) {
+          setTimeout(function () { rej(new Error('engine-timeout')); }, ENGINE_START_TIMEOUT);
         })
       ]).then(function () {
         S.ff = ff;
@@ -475,19 +622,36 @@
     return S.engine;
   }
 
-  function exportM4a() {
-    if (S.busy || !S.buffer) return;
-    var p = readParams();
-    S.busy = true;
-    hideErr();
-    el.dl.hidden = true;
-    el.exportBtn.disabled = true;
-    setProgress(0.02, 'بنعمل نسخة باللي بتسمعه…');
+  function encodeWithCore(wavBytes, onStage) {
+    return ensureEngine(onStage).then(function (ff) {
+      onStage('بنحوّل لـ m4a…', 0.9);
+      if (ff.on) {
+        try {
+          ff.on('progress', function (e) {
+            var pr = e && typeof e.progress === 'number' ? Math.max(0, Math.min(1, e.progress)) : 0;
+            onStage('بنحوّل لـ m4a… ' + Math.round(pr * 100) + '%', 0.9 + pr * 0.08);
+          });
+        } catch (e) {}
+      }
+      return ff.writeFile('in.wav', wavBytes).then(function () {
+        return ff.exec(['-hide_banner', '-y', '-i', 'in.wav', '-c:a', 'aac', '-b:a', '128k', 'out.m4a']);
+      }).then(function (code) {
+        if (code !== 0) throw new Error('ffmpeg-exit-' + code);
+        return ff.readFile('out.m4a');
+      }).then(function (data) {
+        return ff.deleteFile('in.wav').catch(function () {}).then(function () {
+          return ff.deleteFile('out.m4a').catch(function () {});
+        }).then(function () {
+          return new Blob([data], { type: 'audio/mp4' });
+        });
+      });
+    });
+  }
 
+  function renderOffline(p) {
     var dur = S.buffer.duration / p.speed;
     var off = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * 44100)), 44100);
-
-    off.audioWorklet.addModule('pitch-worklet.js').then(function () {
+    return off.audioWorklet.addModule('pitch-worklet.js?v=5').then(function () {
       var chain = buildChain(off, p);
       var src = off.createBufferSource();
       src.buffer = S.buffer;
@@ -495,40 +659,107 @@
       src.connect(chain.input);
       src.start(0);
       return off.startRendering();
-    }).then(function (rendered) {
-      setProgress(0.5, 'بنحوّل لـ m4a…');
-      return ensureEngine().then(function (ff) {
-        var wav = encodeWav(rendered);
-        return ff.writeFile('in.wav', wav).then(function () {
-          return ff.exec(['-hide_banner', '-y', '-i', 'in.wav', '-c:a', 'aac', '-b:a', '128k', 'out.m4a']);
-        }).then(function (code) {
-          if (code !== 0) throw new Error('ffmpeg exit ' + code);
-          return ff.readFile('out.m4a');
-        }).then(function (data) {
-          var blob = new Blob([data], { type: 'audio/mp4' });
-          if (S.outUrl) { try { URL.revokeObjectURL(S.outUrl); } catch (e) {} }
-          S.outUrl = URL.createObjectURL(blob);
-          el.dl.href = S.outUrl;
-          el.dl.download = 'صوت-معدل.m4a';
-          el.dl.hidden = false;
-          setProgress(1, 'خلصنا ✓ ' + mb(blob.size));
-        }).then(function () {
-          return ff.deleteFile('in.wav').catch(function () {});
-        }).then(function () {
-          return ff.deleteFile('out.m4a').catch(function () {});
+    });
+  }
+
+  function saveBlob(blob, name) {
+    if (S.outUrl) { try { URL.revokeObjectURL(S.outUrl); } catch (e) {} }
+    S.outUrl = URL.createObjectURL(blob);
+    el.dl.href = S.outUrl;
+    el.dl.download = name;
+    el.dl.hidden = false;
+    try {
+      var a = document.createElement('a');
+      a.href = S.outUrl;
+      a.download = name;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { a.remove(); }, 1000);
+    } catch (e) {}
+  }
+
+  function failMessage(code) {
+    if (code === 'stalled') return 'تنزيل محرك التصدير وقف في النص (الشبكة بطيئة أو قاطعة). جرّب تاني.';
+    if (code === 'engine-timeout') return 'محرك التصدير مش راضي يشتغل على المتصفح ده. جرّب تاني، ولو فضل جرّب متصفح تاني.';
+    if (code === 'core-unreachable') return 'مش قادرين نوصل لمحرك التصدير دلوقتي. جرّب تاني بعد شوية.';
+    if (code === 'engine-missing') return 'سكربت المحرك مش محمّل. جرّب تاني.';
+    if (code === 'encode-unsupported') return 'المتصفح ده مش بيدعم ترميز الصوت، ومحرك التصدير مشتغلش. جرّب تاني.';
+    if (code.indexOf('ffmpeg-exit') === 0) return 'التحويل لـ m4a فشل (' + code + '). جرّب تاني.';
+    if (code.indexOf('http-') === 0) return 'سيرفر المحرك رجّع خطأ (' + code + '). جرّب تاني.';
+    return 'التنزيل مش نجح. جرّب تاني.';
+  }
+
+  function doExport() {
+    if (S.busy || !S.buffer) return Promise.resolve(null);
+    var p = readParams();
+    var dur = S.buffer.duration / p.speed;
+    var t0 = performance.now();
+    var marks = {};
+    S.busy = true;
+    hideErr();
+    el.retry.hidden = true;
+    el.dl.hidden = true;
+    el.exportBtn.disabled = true;
+    el.exportBtn.textContent = 'بيتصدّر…';
+    setIndeterminate('بنجهّز الميكس…');
+    var slowTimer = setTimeout(function () {
+      setStageText('بنعمل الميكس… بياخد وقت أطول من المتوقع، سيب الصفحة مفتوحة');
+    }, 12000);
+    function stopFake() { clearTimeout(slowTimer); }
+    function stage(ratio, text) { setProgress(ratio, text); }
+
+    return renderOffline(p).then(function (rendered) {
+      stopFake();
+      marks.renderMs = Math.round(performance.now() - t0);
+      function corePath() {
+        stage(0.55, 'بنجهّز محرك التصدير…');
+        return encodeWavAsync(rendered).then(function (wav) {
+          marks.wavMs = Math.round(performance.now() - t0);
+          return encodeWithCore(wav, function (text, ratio) {
+            stage(0.55 + Math.min(0.4, (ratio || 0) * 0.4), text);
+          });
+        }).then(function (blob) {
+          marks.encodeMs = Math.round(performance.now() - t0 - (marks.renderMs || 0));
+          return blob;
+        });
+      }
+      return aacSupported().then(function (ok) {
+        S.path = ok ? 'webcodecs' : 'core';
+        if (!ok) return corePath();
+        stage(0.55, 'بنرمّز الصوت…');
+        var tEnc = performance.now();
+        return encodeWithWebCodecs(rendered, function (r) {
+          stage(0.55 + r * 0.4, 'بنرمّز الصوت… ' + Math.round(r * 100) + '%');
+        }).then(function (blob) {
+          marks.encodeMs = Math.round(performance.now() - tEnc);
+          return blob;
+        }).catch(function (e) {
+          console.warn('WebCodecs encode failed, falling back to the core:', e);
+          S.path = 'core-fallback';
+          return corePath();
         });
       });
+    }).then(function (blob) {
+      saveBlob(blob, 'voice-deep.m4a');
+      marks.totalMs = Math.round(performance.now() - t0);
+      stage(1, 'خلصنا ✓ ' + mb(blob.size) + ' · ' + fmt(dur));
+      return { ok: true, path: S.path, bytes: blob.size, duration: dur, ms: marks };
     }).catch(function (e) {
+      stopFake();
       console.error(e);
+      var code = (e && e.message) ? String(e.message) : 'unknown';
       el.prog.hidden = true;
-      if (e && e.message === 'engine-timeout') {
-        showErr('محرك التصدير واقف مش بيشتغل. اعمل تحديث للصفحة (Reload) وجرّب تاني.');
-      } else {
-        showErr('التصدير مش نجح. جرّب تاني، ولو فضل جرّب تحدّث الصفحة.');
-      }
-    }).then(function () {
+      showErr(failMessage(code));
+      el.retry.hidden = false;
+      return { ok: false, path: S.path, error: code };
+    }).then(function (out) {
+      stopFake();
       S.busy = false;
       el.exportBtn.disabled = false;
+      el.exportBtn.textContent = 'نزّل m4a';
+      return out;
     });
   }
 
@@ -595,7 +826,8 @@
   window.addEventListener('dragover', function (e) { e.preventDefault(); });
   window.addEventListener('drop', function (e) { e.preventDefault(); });
 
-  el.exportBtn.addEventListener('click', exportM4a);
+  el.exportBtn.addEventListener('click', function () { doExport(); });
+  el.retry.addEventListener('click', function () { doExport(); });
 
   label();
 
@@ -610,6 +842,8 @@
         S.chain.master.connect(an);
         return an;
       },
+      exportM4a: function () { return doExport(); },
+      aacSupported: aacSupported,
       rms: function (an) {
         var buf = new Float32Array(an.fftSize);
         an.getFloatTimeDomainData(buf);
