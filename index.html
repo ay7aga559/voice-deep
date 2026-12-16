@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#12141a">
 <title>صوت أعمق — استماع مباشر</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23ffb35c'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <main>
@@ -124,7 +124,8 @@
       <p class="ptext" id="ptext"></p>
     </div>
     <p class="err" id="err" hidden role="alert"></p>
-    <a class="dl" id="dl" download hidden>نزّل الملف</a>
+    <button type="button" class="linkbtn retry" id="retry" hidden>جرّب تاني</button>
+    <a class="dl" id="dl" download hidden>لو التنزيل مفتحش، اضغط هنا</a>
   </section>
 
   <p class="privacy">
@@ -133,10 +134,9 @@
     </svg>
     <span>كل حاجة بتحصل جوه المتصفح على تليفونك. مفيش رفع على أي سيرفر، ومفيش حاجة بتسيب جهازك.</span>
   </p>
-  <p class="note">أول مرة بس بينزّل محرك التصدير (~32 ميجا) وبيتخزن على تليفونك بعد كده.</p>
+  <p class="note">الترميز بيحصل على تليفونك. لو المتصفح بيرمّز الصوت بنفسه بيخلص في ثواني؛ لو لأ بينزّل محرك التصدير مرة واحدة (~32 ميجا) وبيتخزن بعدها.</p>
 
 </main>
-<script src="ffmpeg.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
