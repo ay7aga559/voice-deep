@@ -3,99 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0e14">
-<meta name="description" content="خلّي تسجيلك أعمق — المعالجة كلها جوه المتصفح، والملف مش بيترفع على أي سيرفر.">
-<title>صوت أعمق</title>
+<meta name="theme-color" content="#12141a">
+<title>صوت أعمق v2 — استماع مباشر</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23ffb35c'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0e14'/%3E%3Cpath d='M32 12a7 7 0 0 0-7 7v12a7 7 0 0 0 14 0V19a7 7 0 0 0-7-7z' fill='%23ffb35c'/%3E%3Cpath d='M20 30v1a12 12 0 0 0 24 0v-1' fill='none' stroke='%23ffb35c' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M32 43v9' stroke='%23ffb35c' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
-<main class="wrap">
+<main>
 
-  <header class="head">
-    <div class="mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="9" y="2" width="6" height="12" rx="3"></rect>
-        <path d="M5 11a7 7 0 0 0 14 0"></path>
-        <path d="M12 18v4"></path>
+  <header class="hero">
+    <div class="badge">
+      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v10"></path><circle cx="12" cy="16" r="4"></circle><path d="M8 6h8"></path>
       </svg>
     </div>
-    <h1>صوت أعمق</h1>
-    <p class="sub">ارفع تسجيلك، اختار الستايل، واسمع الصوت بشكل جديد.</p>
+    <h1>صوت أعمق <span class="v">v2</span></h1>
+    <p class="sub">غيّر الطبقة والسرعة والإيكو وانت بتسمع. اللي بتسمعه هو اللي هينزل.</p>
   </header>
 
-  <section class="card">
-    <label class="drop" id="drop" for="file">
-      <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.3gp,.amr" hidden>
-      <svg class="dropicon" viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
-      </svg>
-      <span class="droptitle">اختار تسجيل صوتي</span>
-      <span class="drophint">أو اسحب الملف هنا · mp3 · m4a · wav · ogg · aac</span>
-    </label>
-
-    <div class="fileinfo" id="fileinfo" hidden>
-      <div class="filemeta">
+  <section class="card" id="pickcard">
+    <button type="button" class="drop" id="drop">
+      <span class="up" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
+        </svg>
+      </span>
+      <span class="dt">اختار تسجيل صوتي</span>
+      <span class="dh">أو اسحب الملف هنا · mp3 · m4a · wav · ogg · aac</span>
+    </button>
+    <div class="file" id="fileinfo" hidden>
+      <div class="fmeta">
         <span class="fname" id="fname"></span>
         <span class="fsub" id="fmeta"></span>
       </div>
       <button type="button" class="linkbtn" id="change">غيّر الملف</button>
     </div>
+    <input type="file" id="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.flac,.3gp,.amr" hidden>
   </section>
 
-  <section class="card" id="stylecard">
-    <h2>الستايل</h2>
+  <section class="card" id="playcard" hidden>
+    <div class="transport">
+      <button type="button" class="play" id="play" aria-label="تشغيل">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"></path></svg>
+      </button>
+      <div class="bar"><i id="bar"></i></div>
+      <span class="time" id="time">0:00</span>
+    </div>
+  </section>
+
+  <section class="card" id="ctlcard" hidden>
+    <div class="cardhead">
+      <h2>التحكم</h2>
+      <button type="button" class="reset" id="reset">إعادة التعيين</button>
+    </div>
+
+    <div class="ctl">
+      <label for="pitch">الطبقة <span class="val" id="pitchv">0</span></label>
+      <input type="range" id="pitch" min="-12" max="12" step="0.5" value="0">
+      <div class="scale"><span>−12</span><span>0</span><span>+12</span></div>
+    </div>
+
+    <div class="ctl">
+      <label for="speed">السرعة <span class="val" id="speedv">1.00×</span></label>
+      <input type="range" id="speed" min="0.5" max="2" step="0.05" value="1">
+      <div class="scale"><span>0.5×</span><span>1×</span><span>2×</span></div>
+    </div>
+
+    <div class="ctl">
+      <label for="bass">الباس <span class="val" id="bassv">0</span></label>
+      <input type="range" id="bass" min="-12" max="12" step="1" value="0">
+    </div>
+
+    <div class="ctl">
+      <label for="presence">الحضور <span class="val" id="presencev">0</span></label>
+      <input type="range" id="presence" min="-12" max="12" step="1" value="0">
+    </div>
+
+    <div class="ctl">
+      <label for="treble">التريبل <span class="val" id="treblev">0</span></label>
+      <input type="range" id="treble" min="-12" max="12" step="1" value="0">
+    </div>
+  </section>
+
+  <section class="card" id="fxcard" hidden>
+    <h2>المؤثرات</h2>
+
+    <div class="ctl">
+      <label for="reverb">مساحة <span class="val" id="reverbv">0%</span></label>
+      <input type="range" id="reverb" min="0" max="1" step="0.01" value="0">
+    </div>
+
+    <div class="ctl">
+      <label for="echo">صدى <span class="val" id="echov">0%</span></label>
+      <input type="range" id="echo" min="0" max="0.9" step="0.01" value="0">
+    </div>
+
+    <div class="ctl">
+      <label for="width">عرض الستيريو <span class="val" id="widthv">1.0</span></label>
+      <input type="range" id="width" min="0" max="2" step="0.05" value="1">
+    </div>
+
+    <div class="ctl">
+      <label for="drive">تشويه <span class="val" id="drivev">0%</span></label>
+      <input type="range" id="drive" min="0" max="1" step="0.01" value="0">
+    </div>
+
     <button type="button" class="switchrow" id="annbtn" role="switch" aria-checked="false">
       <span class="swtext">
-        <span class="swtitle">ضيف ستايل مذيع الملعب</span>
-        <span class="swsub">حضور قوي في الوسط ومساحة زي مكبّر الصوت، بيتحط فوق الصوت الأعمق.</span>
+        <span class="swtitle">ستايل مذيع الملعب</span>
+        <span class="swsub">حضور قوي في الوسط ومساحة زي مكبّر الصوت.</span>
       </span>
       <span class="sw" aria-hidden="true"><i></i></span>
     </button>
-    <p class="hint" id="shint">من غير الستايل: الصوت بيبقى أعمق بس. لو شغّلت مذيع الملعب، بيتحط فوق العمق اللي تختاره تحت.</p>
   </section>
 
-  <section class="card" id="depthcard">
-    <h2>العمق</h2>
-    <div class="depths" id="depths" role="radiogroup" aria-label="مستوى العمق">
-      <button type="button" class="depth" role="radio" aria-checked="false" data-d="-2">
-        <span class="dnum" dir="ltr">−2</span><span class="dlab">خفيف</span>
-      </button>
-      <button type="button" class="depth is-on" role="radio" aria-checked="true" data-d="-3">
-        <span class="dnum" dir="ltr">−3</span><span class="dlab">متوسط</span>
-      </button>
-      <button type="button" class="depth" role="radio" aria-checked="false" data-d="-4">
-        <span class="dnum" dir="ltr">−4</span><span class="dlab">عميق</span>
-      </button>
+  <section class="card" id="expcard" hidden>
+    <button type="button" class="go" id="export">نزّل m4a</button>
+    <div class="prog" id="prog" hidden aria-live="polite">
+      <div class="pbar"><i id="pbar"></i></div>
+      <p class="ptext" id="ptext"></p>
     </div>
-    <p class="hint" id="dhint"><bdi dir="ltr">−3</bdi> هو العمق اللي عجبك: أعمق من صوتك من غير ما يبان معالج.</p>
-  </section>
-
-
-  <button type="button" class="go" id="go" disabled>خلّي الصوت أعمق</button>
-
-  <div class="prog" id="prog" hidden aria-live="polite">
-    <div class="bar"><i id="bar"></i></div>
-    <p class="ptext" id="ptext"></p>
-  </div>
-
-  <p class="err" id="err" hidden role="alert"></p>
-
-  <section class="card res" id="res" hidden>
-    <h2>النتيجة</h2>
-    <audio id="player" controls preload="metadata"></audio>
-    <p class="dur" id="dur"></p>
-    <a class="dl" id="dlmp3" download>نزّل m4a</a>
-    <p class="dlhint">ملف m4a صغير ومناسب للواتساب. لو التحميل مش بيشتغل جوه متصفح واتساب، افتح الصفحة في كروم.</p>
+    <p class="err" id="err" hidden role="alert"></p>
+    <a class="dl" id="dl" download hidden>نزّل الملف</a>
   </section>
 
   <p class="privacy">
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
     </svg>
-    <span>الملف بيتعالج جوه المتصفح على تليفونك. مفيش رفع على أي سيرفر، ومفيش حاجة بتسيب جهازك.</span>
+    <span>كل حاجة بتحصل جوه المتصفح على تليفونك. مفيش رفع على أي سيرفر، ومفيش حاجة بتسيب جهازك.</span>
   </p>
-  <p class="note">أول مرة بس بينزّل محرك المعالجة (~32 ميجا) وبيتخزن على تليفونك بعد كده.</p>
+  <p class="note">أول مرة بس بينزّل محرك التصدير (~32 ميجا) وبيتخزن على تليفونك بعد كده.</p>
 
 </main>
 <script src="ffmpeg.js"></script>
