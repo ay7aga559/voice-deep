@@ -20,15 +20,15 @@
     change: $('change'), playcard: $('playcard'), play: $('play'), bar: $('bar'), time: $('time'),
     ctlcard: $('ctlcard'), fxcard: $('fxcard'), expcard: $('expcard'),
     pitch: $('pitch'), pitchv: $('pitchv'), speed: $('speed'), speedv: $('speedv'),
-    bass: $('bass'), bassv: $('bassv'), presence: $('presence'), presencev: $('presencev'),
+    bass: $('bass'), bassv: $('bassv'), highpass: $('highpass'), highpassv: $('highpassv'), presence: $('presence'), presencev: $('presencev'),
     treble: $('treble'), treblev: $('treblev'),
     reverb: $('reverb'), reverbv: $('reverbv'), echo: $('echo'), echov: $('echov'),
-    width: $('width'), widthv: $('widthv'), drive: $('drive'), drivev: $('drivev'),
+    width: $('width'), widthv: $('widthv'), drive: $('drive'), drivev: $('drivev'), comp: $('comp'), compv: $('compv'),
     annbtn: $('annbtn'), reset: $('reset'),
     exportBtn: $('export'), retry: $('retry'), prog: $('prog'), pbar: $('pbar'), ptext: $('ptext'), err: $('err'), dl: $('dl')
   };
 
-  var DEFAULTS = { pitch: 0, speed: 1, bass: 0, presence: 0, treble: 0, reverb: 0, echo: 0, width: 1, drive: 0 };
+  var DEFAULTS = { pitch: 0, speed: 1, bass: 0, highpass: 0, presence: 0, treble: 0, reverb: 0, echo: 0, width: 1, drive: 0, comp: 0 };
 
   var S = {
     ctx: null, buffer: null, chain: null, src: null, playing: false, startedAt: 0, raf: 0,
@@ -70,12 +70,14 @@
       pitch: parseFloat(el.pitch.value),
       speed: parseFloat(el.speed.value),
       bass: parseFloat(el.bass.value),
+      highpass: parseFloat(el.highpass.value),
       presence: parseFloat(el.presence.value),
       treble: parseFloat(el.treble.value),
       reverb: parseFloat(el.reverb.value),
       echo: parseFloat(el.echo.value),
       width: parseFloat(el.width.value),
       drive: parseFloat(el.drive.value),
+      comp: parseFloat(el.comp.value),
       announcer: S.announcer
     };
   }
@@ -174,6 +176,9 @@
     var invSide = ctx.createGain(); invSide.gain.value = -1;
     var merger = ctx.createChannelMerger(2);
 
+    var comp = ctx.createDynamicsCompressor();
+    var compGain = ctx.createGain();
+
     var master = ctx.createGain();
     master.gain.value = S.makeup;
 
@@ -226,7 +231,9 @@
     sideW.connect(invSide);
     invSide.connect(merger, 0, 1);
 
-    merger.connect(master);
+    merger.connect(comp);
+    comp.connect(compGain);
+    compGain.connect(master);
     master.connect(limiter);
     limiter.connect(safety);
     safety.connect(ctx.destination);
@@ -236,7 +243,7 @@
     var chain = {
       input: pitch, pitch: pitch, hp: hp, bass: bass, pres: pres, treble: treble, lp: lp,
       shaper: shaper, delay: delay, fb: fb, echoWet: echoWet, revWet: revWet,
-      sideW: sideW, master: master, limiter: limiter, safety: safety
+      sideW: sideW, comp: comp, compGain: compGain, master: master, limiter: limiter, safety: safety
     };
     applyParams(chain, p);
     return chain;
@@ -253,7 +260,16 @@
     n.pres.Q.value = p.announcer ? 0.7 : 1;
     n.pres.gain.value = p.presence + (p.announcer ? 16 : 0);
     n.treble.gain.value = p.treble + (p.announcer ? -4 : 0);
-    n.hp.frequency.value = p.announcer ? 450 : 20;
+    // 0 = off (the old inaudible 20Hz floor); announcer keeps its stronger cut
+    n.hp.frequency.value = p.announcer ? Math.max(450, p.highpass || 0) : (p.highpass > 0 ? p.highpass : 20);
+    // one strength knob: deeper threshold + higher ratio + makeup gain; 0 is transparent
+    var cs = Math.max(0, Math.min(1, p.comp || 0));
+    n.comp.threshold.value = -24 * cs;
+    n.comp.knee.value = 20;
+    n.comp.ratio.value = 1 + 7 * cs;
+    n.comp.attack.value = 0.005;
+    n.comp.release.value = 0.2;
+    n.compGain.gain.value = 1 + 0.9 * cs;
     n.lp.frequency.value = p.announcer ? 6000 : 20000;
     n.shaper.curve = driveCurve(p.drive);
     n.delay.delayTime.value = 0.28;
@@ -769,15 +785,17 @@
     el.pitchv.textContent = (parseFloat(el.pitch.value) > 0 ? '+' : '') + el.pitch.value;
     el.speedv.textContent = parseFloat(el.speed.value).toFixed(2) + '×';
     el.bassv.textContent = el.bass.value;
+    el.highpassv.textContent = parseFloat(el.highpass.value) > 0 ? el.highpass.value + 'Hz' : 'مقفول';
     el.presencev.textContent = el.presence.value;
     el.treblev.textContent = el.treble.value;
     el.reverbv.textContent = Math.round(parseFloat(el.reverb.value) * 100) + '%';
     el.echov.textContent = Math.round(parseFloat(el.echo.value) * 100) + '%';
     el.widthv.textContent = parseFloat(el.width.value).toFixed(1);
     el.drivev.textContent = Math.round(parseFloat(el.drive.value) * 100) + '%';
+    el.compv.textContent = Math.round(parseFloat(el.comp.value) * 100) + '%';
   }
 
-  ['pitch', 'speed', 'bass', 'presence', 'treble', 'reverb', 'echo', 'width', 'drive'].forEach(function (k) {
+  ['pitch', 'speed', 'bass', 'highpass', 'presence', 'treble', 'reverb', 'echo', 'width', 'drive', 'comp'].forEach(function (k) {
     el[k].addEventListener('input', function () {
       label();
       updateLive();
